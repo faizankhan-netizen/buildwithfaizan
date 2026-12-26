@@ -47,6 +47,56 @@ function clean(value: unknown, max: number) {
   return value.replace(/\s+/g, " ").trim().slice(0, max);
 }
 
+async function notifyInquiry(input: {
+  name: string;
+  email: string;
+  company: string;
+  inquiryType: string;
+  message: string;
+}) {
+  const apiKey = process.env.RESEND_API_KEY;
+  if (!apiKey) return;
+
+  const { name, email, company, inquiryType, message } = input;
+  const text = [
+    `Name: ${name}`,
+    `Email: ${email}`,
+    ...(company ? [`Company: ${company}`] : []),
+    `Inquiry Type: ${inquiryType}`,
+    "",
+    "Message:",
+    message,
+    "",
+    "View all leads in Neon:",
+    "https://console.neon.tech/app/projects/red-lake-28527204",
+  ].join("\n");
+
+  try {
+    const res = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        from: process.env.INQUIRY_FROM_EMAIL || "BuildWithFaizan <onboarding@resend.dev>",
+        to: [process.env.INQUIRY_NOTIFY_EMAIL || "faizankhan.contact@gmail.com"],
+        reply_to: email,
+        subject: `New inquiry from ${name}${company ? ` (${company})` : ""}`,
+        text,
+      }),
+      signal: AbortSignal.timeout(5000),
+    });
+
+    if (!res.ok) {
+      const detail = await res.text().catch(() => "");
+      console.error(`Inquiry notification email failed: ${res.status} ${detail}`);
+    }
+  } catch (err) {
+    console.error("Inquiry notification email failed:", err);
+  }
+}
+
 export async function POST(request: Request) {
   if (!request.headers.get("content-type")?.toLowerCase().startsWith("application/json")) {
     return Response.json({ error: "Send the inquiry as JSON." }, { status: 415 });
@@ -114,6 +164,8 @@ export async function POST(request: Request) {
     "insert into inquiries (id, name, email, company, inquiry_type, message) values ($1, $2, $3, $4, $5, $6)",
     [id, name, email, company, inquiryType, message],
   );
+
+  await notifyInquiry({ name, email, company, inquiryType, message });
 
   return Response.json({ ok: true, id: id.slice(0, 8) });
 }
