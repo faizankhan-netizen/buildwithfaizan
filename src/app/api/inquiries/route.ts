@@ -7,10 +7,23 @@ const TYPES = new Set(["Full-Time Role", "7-Day Sprint", "Consulting"]);
 const WINDOW_MS = 10 * 60 * 1000;
 const MAX_PER_WINDOW = 5;
 const MAX_STORED = 5000;
+const MAX_BODY_BYTES = 20_000;
+const ALLOWED_ORIGINS = new Set([
+  "https://buildwithfaizan.in",
+  "https://www.buildwithfaizan.in",
+  "https://buildwithfaizan.vercel.app",
+]);
 
 const hits = globalThis as unknown as { inquiryHits?: Map<string, number[]> };
 
+function allowedOrigin(origin: string) {
+  if (ALLOWED_ORIGINS.has(origin)) return true;
+  return process.env.NODE_ENV !== "production" && origin === "http://localhost:3000";
+}
+
 function clientKey(request: Request) {
+  const realIp = request.headers.get("x-real-ip")?.trim();
+  if (realIp && realIp.length < 80) return realIp;
   const forwarded = request.headers.get("x-forwarded-for");
   const first = forwarded?.split(",")[0]?.trim();
   return first && first.length < 80 ? first : "local";
@@ -35,14 +48,28 @@ function clean(value: unknown, max: number) {
 }
 
 export async function POST(request: Request) {
+  if (!request.headers.get("content-type")?.toLowerCase().startsWith("application/json")) {
+    return Response.json({ error: "Send the inquiry as JSON." }, { status: 415 });
+  }
+
+  const origin = request.headers.get("origin");
+  if (origin && !allowedOrigin(origin)) {
+    return Response.json({ error: "Origin is not allowed." }, { status: 403 });
+  }
+
   const length = Number(request.headers.get("content-length") ?? "0");
-  if (Number.isFinite(length) && length > 20_000) {
+  if (Number.isFinite(length) && length > MAX_BODY_BYTES) {
+    return Response.json({ error: "Message is too large." }, { status: 413 });
+  }
+
+  const rawBody = await request.text();
+  if (Buffer.byteLength(rawBody, "utf8") > MAX_BODY_BYTES) {
     return Response.json({ error: "Message is too large." }, { status: 413 });
   }
 
   let body: unknown;
   try {
-    body = await request.json();
+    body = JSON.parse(rawBody);
   } catch {
     return Response.json({ error: "Send the inquiry as JSON." }, { status: 400 });
   }
