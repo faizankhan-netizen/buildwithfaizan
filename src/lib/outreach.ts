@@ -29,6 +29,8 @@ export const SPREAD_VISITOR_THRESHOLD = 2;
 export const BEST_TIME_MIN_SAMPLE = 12;
 export const DEAD_LINK_DAYS = 4;
 export const VISIT_COOKIE = "outreach_visit";
+export const IGNORE_COOKIE = "outreach_ignore";
+export const SESSION_COOKIE = "outreach_session";
 export const ENGAGEMENT_SECTIONS = ["top", "analyzer", "rfx-demo", "work", "record", "inquire"] as const;
 export const ENGAGEMENT_CLICKS = ["github", "linkedin", "x", "email", "demo", "rfx", "neev", "bidplume"] as const;
 
@@ -289,7 +291,62 @@ export function authorizeOutreachApi(request: Request): boolean {
   if (!expected) return false;
   const header = request.headers.get("authorization") ?? "";
   const token = header.toLowerCase().startsWith("bearer ") ? header.slice(7).trim() : "";
-  return token.length > 0 && token === expected;
+  return token.length > 0 && safeEqual(token, expected);
+}
+
+export function sessionToken(): string {
+  const key = outreachApiKey();
+  if (!key) return "";
+  return createHmac("sha256", key).update("outreach-session").digest("hex");
+}
+
+export function readCookie(request: Request, name: string): string {
+  const cookie = request.headers.get("cookie") ?? "";
+  const match = cookie.match(new RegExp(`(?:^|;\\s*)${name}=([^;]+)`));
+  return match?.[1] ? decodeURIComponent(match[1]) : "";
+}
+
+export function hasOutreachSession(request: Request): boolean {
+  const expected = sessionToken();
+  const actual = readCookie(request, SESSION_COOKIE);
+  return Boolean(expected) && safeEqual(actual, expected);
+}
+
+export function isIgnoredBrowser(request: Request): boolean {
+  return readCookie(request, IGNORE_COOKIE) === "1";
+}
+
+export function slugFromCompanyName(name: string): string | null {
+  const slug = name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 48)
+    .replace(/-+$/g, "");
+  return isValidSlug(slug) ? slug : null;
+}
+
+export function buildReadyLinks(slug: string, origin = "https://buildwithfaizan.in") {
+  const base = origin.replace(/\/$/, "");
+  return {
+    email: `${base}/go/${slug}?via=email`,
+    linkedin: `${base}/go/${slug}?via=linkedin`,
+    resume: `${base}/go/${slug}/resume?via=resume`,
+  };
+}
+
+export function parseLinkCommand(text: string): string | null {
+  const match = text.trim().match(/^\/link(?:@\w+)?(?:\s+(.+))?$/i);
+  if (!match) return null;
+  return (match[1] ?? "").trim();
+}
+
+function safeEqual(left: string, right: string): boolean {
+  if (left.length !== right.length) return false;
+  let diff = 0;
+  for (let i = 0; i < left.length; i++) diff |= left.charCodeAt(i) ^ right.charCodeAt(i);
+  return diff === 0;
 }
 
 export type OpenBucket = {

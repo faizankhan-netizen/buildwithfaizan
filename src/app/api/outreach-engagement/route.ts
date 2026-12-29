@@ -5,6 +5,7 @@ import {
   buildEngagementText,
   clampDwellMs,
   sanitizeEngagementList,
+  isIgnoredBrowser,
   shouldIgnoreOpen,
 } from "@/lib/outreach";
 import { sql } from "@/lib/db";
@@ -14,7 +15,10 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function POST(request: Request) {
-  if (shouldIgnoreOpen(new Request(request.url, { method: "GET", headers: request.headers }))) {
+  if (
+    isIgnoredBrowser(request) ||
+    shouldIgnoreOpen(new Request(request.url, { method: "GET", headers: request.headers }))
+  ) {
     return Response.json({ ok: true, ignored: true });
   }
 

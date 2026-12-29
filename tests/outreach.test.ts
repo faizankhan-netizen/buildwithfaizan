@@ -20,6 +20,10 @@ import {
   bestOpenWindows,
   extractGoSlugs,
   authorizeOutreachApi,
+  slugFromCompanyName,
+  parseLinkCommand,
+  buildReadyLinks,
+  isIgnoredBrowser,
 } from "../src/lib/outreach.ts";
 
 describe("slug validation", () => {
@@ -286,5 +290,26 @@ describe("spread, timing, and dead links", () => {
       true,
     );
     process.env.OUTREACH_API_KEY = previous;
+  });
+});
+
+describe("stats login, ignore cookie, and /link", () => {
+  it("turns company names into slugs and ready links", () => {
+    assert.equal(slugFromCompanyName("Allo Innoware"), "allo-innoware");
+    assert.equal(parseLinkCommand("/link Allo Innoware"), "Allo Innoware");
+    assert.equal(parseLinkCommand("/start"), null);
+    assert.deepEqual(buildReadyLinks("allo-innoware"), {
+      email: "https://buildwithfaizan.in/go/allo-innoware?via=email",
+      linkedin: "https://buildwithfaizan.in/go/allo-innoware?via=linkedin",
+      resume: "https://buildwithfaizan.in/go/allo-innoware/resume?via=resume",
+    });
+  });
+
+  it("detects the ignore-own-clicks cookie", () => {
+    assert.equal(
+      isIgnoredBrowser(new Request("https://buildwithfaizan.in/go/allo", { headers: { cookie: "outreach_ignore=1" } })),
+      true,
+    );
+    assert.equal(isIgnoredBrowser(new Request("https://buildwithfaizan.in/go/allo")), false);
   });
 });

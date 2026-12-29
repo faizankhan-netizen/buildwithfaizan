@@ -38,6 +38,10 @@ Set these in Vercel for production alerts:
 
 Notion Applications Tracker needs `Link Opens` (number) and `Last Link Open` (date). Status, Contact, and Last Follow-Up are never overwritten. Share the database with the Notion integration.
 
-`scripts/outreach-warm-leads.gs` can be added to the existing Apps Script project. Set `CONFIG.OUTREACH_API_KEY` to the same value as Vercel, then run `warmleadsSetup()` once. Use `warmleadsRegisterSlug("allo")` for links sent outside email. The script reads sent Gmail and the stats API; it does not write to Notion or Gmail.
+`scripts/outreach-warm-leads.gs` can be added to the existing Apps Script project. Paste the same `OUTREACH_API_KEY` at the top of that file or in `CONFIG.OUTREACH_API_KEY`, then run `warmleadsSetup()` once. Use `warmleadsRegisterSlug("allo")` for links sent outside email. The script reads sent Gmail and the stats API; it does not write to Notion or Gmail.
+
+Private stats: `https://buildwithfaizan.in/outreach`. Sign in with `OUTREACH_API_KEY`. The page is noindex. Use **Ignore my clicks on this browser** on a laptop or phone so those visits still redirect but are not recorded.
+
+Telegram: send `/link Allo Innoware` from chat `717556367` to get email, LinkedIn, and resume links. Other bot updates still forward to Apps Script.
 
 Raw IP addresses are not stored. Visitor dedupe uses a salted hash.
