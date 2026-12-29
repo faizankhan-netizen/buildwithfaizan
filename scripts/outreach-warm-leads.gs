@@ -7,6 +7,9 @@
  * Notion and Gmail access are read-only.
  */
 
+// Paste the same OUTREACH_API_KEY value you saved in Vercel here.
+var WARMLEADS_API_KEY = "PASTE_YOUR_OUTREACH_API_KEY_HERE";
+
 var WARMLEADS_DATABASE_ID = "44463c57-8683-814f-8418-ff4df6a56faa";
 var WARMLEADS_MORNING = "warmleadsSendMorningNote";
 var WARMLEADS_WEEKLY = "warmleadsSendWeeklySummary";
@@ -23,6 +26,7 @@ function warmleadsSetup() {
   warmleadsEnsureTrigger_(WARMLEADS_DEAD, function (builder) {
     return builder.timeBased().everyDays(1).atHour(9).inTimezone("Asia/Kolkata");
   });
+  Logger.log(warmleadsFetchStats_() ? "Warm leads scheduled and connected to the site." : "Scheduled, but the site connection failed. Check the key above.");
 }
 
 function warmleadsRegisterSlug(slug, sentAt) {
@@ -77,7 +81,7 @@ function warmleadsCheckDeadLinks() {
   var stats = warmleadsFetchStats_();
   if (!stats) return;
 
-  var sent = warmleadsCollectSentLinks_();
+  var sent = warmleadsCollectSentLinks_(stats);
   var warned = warmleadsReadJson_("WARMLEADS_DEAD_WARNED", {});
   var cutoff = Date.now() - WARMLEADS_DEAD_DAYS * 24 * 60 * 60 * 1000;
   var lines = [];
@@ -98,15 +102,22 @@ function warmleadsCheckDeadLinks() {
   warmleadsSendTelegram_(["Dead-link warning:"].concat(lines).join("\n"));
 }
 
-function warmleadsCollectSentLinks_() {
+function warmleadsCollectSentLinks_(stats) {
   var found = warmleadsReadJson_("WARMLEADS_REGISTERED", {});
-  var threads = GmailApp.search("in:sent newer_than:30d", 0, 50);
+  var registered = (stats && stats.registered) || {};
+  for (var slug in registered) {
+    if (!Object.prototype.hasOwnProperty.call(registered, slug)) continue;
+    if (!found[slug] || Date.parse(found[slug]) > Date.parse(registered[slug])) {
+      found[slug] = registered[slug];
+    }
+  }
+  var threads = GmailApp.search("in:sent newer_than:30d buildwithfaizan.in", 0, 100);
   for (var i = 0; i < threads.length; i++) {
     var messages = threads[i].getMessages();
     for (var j = 0; j < messages.length; j++) {
       var message = messages[j];
       if (!message.isDraft() && message.getFrom()) {
-        var body = String(message.getPlainBody() || "") + " " + String(message.getSubject() || "");
+        var body = String(message.getPlainBody() || "") + " " + String(message.getBody() || "") + " " + String(message.getSubject() || "");
         var slugs = warmleadsExtractSlugs_(body);
         var sentAt = message.getDate().toISOString();
         for (var k = 0; k < slugs.length; k++) {
@@ -122,7 +133,7 @@ function warmleadsCollectSentLinks_() {
 
 function warmleadsExtractSlugs_(text) {
   var slugs = [];
-  var pattern = /\/go\/([a-z0-9]+(?:-[a-z0-9]+)*)/gi;
+  var pattern = /buildwithfaizan\.in\/go\/([a-z0-9]+(?:-[a-z0-9]+)*)/gi;
   var match;
   while ((match = pattern.exec(text))) {
     var slug = String(match[1] || "").toLowerCase();
@@ -133,15 +144,21 @@ function warmleadsExtractSlugs_(text) {
 
 function warmleadsFetchStats_() {
   if (typeof CONFIG === "undefined" || !CONFIG) return null;
-  var key = String(CONFIG.OUTREACH_API_KEY || "").trim();
-  if (!key) return null;
+  var key = String(CONFIG.OUTREACH_API_KEY || WARMLEADS_API_KEY || "").trim();
+  if (!key || key.indexOf("PASTE_YOUR_") === 0) {
+    Logger.log("Add your OUTREACH_API_KEY at the top of this file.");
+    return null;
+  }
   var base = String(CONFIG.OUTREACH_API_BASE || "https://buildwithfaizan.in").replace(/\/$/, "");
   var response = UrlFetchApp.fetch(base + "/api/outreach-stats", {
     method: "get",
     headers: { Authorization: "Bearer " + key },
     muteHttpExceptions: true,
   });
-  if (response.getResponseCode() >= 300) return null;
+  if (response.getResponseCode() >= 300) {
+    Logger.log("Outreach stats request failed: HTTP " + response.getResponseCode());
+    return null;
+  }
   return JSON.parse(response.getContentText() || "{}");
 }
 

@@ -7,6 +7,7 @@ import {
   homepageUrl,
   landsOnPortfolio,
   newVisitId,
+  isIgnoredBrowser,
   parseOutreachPath,
   shouldIgnoreOpen,
 } from "@/lib/outreach";
@@ -33,7 +34,7 @@ async function handleOpen(request: Request, context: RouteContext, track: boolea
   const via = new URL(request.url).searchParams.get("via");
   const parsed = parseOutreachPath(path, via);
   const destination = resolveDestination(parsed, request);
-  const trackable = Boolean(track && parsed && !shouldIgnoreOpen(request));
+  const trackable = Boolean(track && parsed && !shouldIgnoreOpen(request) && !isIgnoredBrowser(request));
   const visitId =
     trackable && landsOnPortfolio(destination, request.url, request.headers.get("host"))
       ? newVisitId()
