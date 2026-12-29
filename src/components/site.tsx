@@ -1,6 +1,7 @@
 "use client";
 
-import { FormEvent, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useState } from "react";
+import { OutreachEngagement } from "@/components/outreach-engagement";
 import { analyze, presets, type AnalyzerResult } from "@/lib/analyzer";
 import {
   certifications,
@@ -56,8 +57,22 @@ export function Site() {
     document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("offer") === "sprint") setMode("sprint");
+    const project = params.get("project");
+    if (project && showcase.some((entry) => entry.id === project)) {
+      setActive(project as ShowcaseId);
+    }
+    const hash = window.location.hash.replace("#", "");
+    if (hash) {
+      window.requestAnimationFrame(() => go(hash));
+    }
+  }, []);
+
   return (
     <div>
+      <OutreachEngagement />
       <a className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:bg-paper-2 focus:px-3 focus:py-2" href="#main">
         Skip to content
       </a>

@@ -1,7 +1,15 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { after } from "next/server";
-import { destinationFor, homepageUrl, parseOutreachPath, shouldIgnoreOpen } from "@/lib/outreach";
+import {
+  VISIT_COOKIE,
+  destinationFor,
+  homepageUrl,
+  landsOnPortfolio,
+  newVisitId,
+  parseOutreachPath,
+  shouldIgnoreOpen,
+} from "@/lib/outreach";
 import { trackOutreachOpen } from "@/lib/outreach-track";
 
 export const runtime = "nodejs";
@@ -22,15 +30,25 @@ export async function HEAD(request: Request, context: RouteContext) {
 
 async function handleOpen(request: Request, context: RouteContext, track: boolean) {
   const { path } = await context.params;
-  const parsed = parseOutreachPath(path);
-  const destination = resolveDestination(parsed?.variant ?? "portfolio", request);
-  const response = redirect(destination);
+  const via = new URL(request.url).searchParams.get("via");
+  const parsed = parseOutreachPath(path, via);
+  const destination = resolveDestination(parsed, request);
+  const trackable = Boolean(track && parsed && !shouldIgnoreOpen(request));
+  const visitId =
+    trackable && landsOnPortfolio(destination, request.url, request.headers.get("host"))
+      ? newVisitId()
+      : null;
+  const response = redirect(destination, visitId, request);
 
-  if (track && parsed && !shouldIgnoreOpen(request)) {
+  if (trackable && parsed) {
     const job = trackOutreachOpen({
       request,
       slug: parsed.slug,
       variant: parsed.variant,
+      project: parsed.project,
+      channel: parsed.channel,
+      destination,
+      visitId,
     });
     after(() => job);
   }
@@ -38,12 +56,16 @@ async function handleOpen(request: Request, context: RouteContext, track: boolea
   return response;
 }
 
-function resolveDestination(variant: "portfolio" | "resume", request: Request) {
+function resolveDestination(
+  parsed: ReturnType<typeof parseOutreachPath>,
+  request: Request,
+) {
+  const variant = parsed?.variant ?? "portfolio";
   if (variant === "resume") {
     const localResume = localResumeUrl(request);
     if (localResume) return localResume;
   }
-  return destinationFor(variant, request.url, request.headers.get("host"));
+  return destinationFor(variant, request.url, request.headers.get("host"), parsed?.project);
 }
 
 function localResumeUrl(request: Request): string | null {
@@ -56,13 +78,18 @@ function localResumeUrl(request: Request): string | null {
   return null;
 }
 
-function redirect(location: string) {
-  return new Response(null, {
-    status: 302,
-    headers: {
-      Location: location,
-      "Cache-Control": "no-store, max-age=0",
-      "X-Robots-Tag": "noindex, nofollow",
-    },
+function redirect(location: string, visitId: string | null, request: Request) {
+  const headers = new Headers({
+    Location: location,
+    "Cache-Control": "no-store, max-age=0",
+    "X-Robots-Tag": "noindex, nofollow",
   });
+  if (visitId) {
+    const secure = new URL(request.url).protocol === "https:" ? "; Secure" : "";
+    headers.append(
+      "Set-Cookie",
+      `${VISIT_COOKIE}=${visitId}; Path=/; Max-Age=7200; SameSite=Lax${secure}`,
+    );
+  }
+  return new Response(null, { status: 302, headers });
 }

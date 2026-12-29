@@ -15,6 +15,11 @@ import {
   rewriteGoPath,
   shouldIgnoreOpen,
   visitorHash,
+  buildEngagementText,
+  companyMatchesSlug,
+  bestOpenWindows,
+  extractGoSlugs,
+  authorizeOutreachApi,
 } from "../src/lib/outreach.ts";
 
 describe("slug validation", () => {
@@ -45,6 +50,31 @@ describe("path parsing", () => {
     assert.equal(parseOutreachPath(["allo", "cv"]), null);
     assert.equal(parseOutreachPath(["bad_slug"]), null);
     assert.equal(parseOutreachPath([]), null);
+  });
+
+  it("parses project, freelance, academic, and channel variants", () => {
+    assert.deepEqual(parseOutreachPath(["allo", "neev"]), {
+      slug: "allo",
+      variant: "project",
+      project: "neev",
+    });
+    assert.deepEqual(parseOutreachPath(["allo", "github"]), {
+      slug: "allo",
+      variant: "project",
+      project: "github",
+    });
+    assert.deepEqual(parseOutreachPath(["allo", "freelance"]), { slug: "allo", variant: "freelance" });
+    assert.deepEqual(parseOutreachPath(["allo", "phd"]), { slug: "allo", variant: "academic" });
+    assert.deepEqual(parseOutreachPath(["allo"], "linkedin"), {
+      slug: "allo",
+      variant: "portfolio",
+      channel: "linkedin",
+    });
+    assert.deepEqual(parseOutreachPath(["allo", "via", "email"]), {
+      slug: "allo",
+      variant: "portfolio",
+      channel: "email",
+    });
   });
 });
 
@@ -107,6 +137,18 @@ describe("destination and host routing", () => {
   it("sends production opens to the portfolio homepage", () => {
     assert.equal(homepageUrl("https://buildwithfaizan.in/go/allo", "buildwithfaizan.in"), "https://buildwithfaizan.in/");
     assert.equal(destinationFor("portfolio", "https://buildwithfaizan.in/go/allo", "buildwithfaizan.in"), "https://buildwithfaizan.in/");
+    assert.equal(
+      destinationFor("project", "https://buildwithfaizan.in/go/allo/github", "buildwithfaizan.in", "github"),
+      "https://github.com/BuildWithFaizan",
+    );
+    assert.equal(
+      destinationFor("freelance", "https://buildwithfaizan.in/go/allo/freelance", "buildwithfaizan.in"),
+      "https://buildwithfaizan.in/?offer=sprint#inquire",
+    );
+    assert.equal(
+      destinationFor("academic", "https://buildwithfaizan.in/go/allo/academic", "buildwithfaizan.in"),
+      "https://buildwithfaizan.in/#record",
+    );
   });
 
   it("falls back to the homepage when no resume URL is configured", () => {
@@ -156,5 +198,93 @@ describe("alert helpers", () => {
     assert.match(text, /Flag: 3\+ opens today/);
     assert.match(text, /Flag: new city \(possible forward\)/);
     assert.doesNotMatch(text, /\d+\.\d+\.\d+\.\d+/);
+  });
+
+  it("includes channel and freelance labels", () => {
+    const text = buildAlertText({
+      slug: "allo",
+      variant: "freelance",
+      channel: "email",
+      location: "Delhi, IN",
+      device: "mobile",
+      opensToday: 1,
+      newCity: false,
+    });
+    assert.match(text, /freelance lead/);
+    assert.match(text, /Channel: email/);
+  });
+});
+
+describe("matching and engagement", () => {
+  it("matches company names loosely", () => {
+    assert.equal(companyMatchesSlug("Allo Innoware", "allo"), true);
+    assert.equal(companyMatchesSlug("Zazz.io", "zazz-io"), true);
+    assert.equal(companyMatchesSlug("Other Co", "allo"), false);
+  });
+
+  it("builds a concise visit summary", () => {
+    const text = buildEngagementText({
+      slug: "allo",
+      channel: "linkedin",
+      variant: "portfolio",
+      sections: ["work", "inquire"],
+      clicks: ["github"],
+      dwellMs: 42000,
+    });
+    assert.match(text, /Visit summary: allo/);
+    assert.match(text, /Time on page: ~42s/);
+    assert.match(text, /Sections: work, inquire/);
+    assert.match(text, /Clicks: github/);
+  });
+});
+
+describe("spread, timing, and dead links", () => {
+  it("flags hiring-team spread in the open alert", () => {
+    const text = buildAlertText({
+      slug: "allo",
+      variant: "portfolio",
+      location: "Pune, IN",
+      device: "mobile",
+      opensToday: 2,
+      newCity: true,
+      spread: true,
+      distinctVisitors: 2,
+    });
+    assert.match(text, /hiring-team spread/);
+  });
+
+  it("reports best windows only after a meaningful sample", () => {
+    assert.deepEqual(bestOpenWindows([{ weekday: 2, hour: 10, opens: 4 }]), []);
+    const windows = bestOpenWindows([
+      { weekday: 2, hour: 10, opens: 6 },
+      { weekday: 4, hour: 16, opens: 4 },
+      { weekday: 1, hour: 9, opens: 3 },
+    ]);
+    assert.equal(windows[0], "Tue 10:00-11:00 IST (6 opens)");
+  });
+
+  it("extracts company slugs from sent mail text", () => {
+    assert.deepEqual(
+      extractGoSlugs("See https://buildwithfaizan.in/go/allo and /go/zazz-io/resume"),
+      ["allo", "zazz-io"],
+    );
+  });
+
+  it("protects the stats API with a bearer secret", () => {
+    const previous = process.env.OUTREACH_API_KEY;
+    process.env.OUTREACH_API_KEY = "secret-key";
+    assert.equal(
+      authorizeOutreachApi(new Request("https://buildwithfaizan.in/api/outreach-stats")),
+      false,
+    );
+    assert.equal(
+      authorizeOutreachApi(
+        new Request("https://buildwithfaizan.in/api/outreach-stats", {
+          headers: { authorization: "Bearer secret-key" },
+        }),
+      ),
+      true,
+    );
+    process.env.OUTREACH_API_KEY = previous;
   });
 });
