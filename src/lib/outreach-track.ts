@@ -8,12 +8,14 @@ import {
   deviceType,
   formatLocation,
   hashSalt,
+  landsOnPortfolio,
   readGeo,
   telegramBotToken,
   telegramChatId,
   visitorHash,
   type OutreachVariant,
 } from "@/lib/outreach";
+import { recordNotionOpen } from "@/lib/outreach-notion";
 import { OUTREACH_SCHEMA_SQL } from "@/lib/outreach-schema";
 
 const schemaState = globalThis as unknown as { outreachSchema?: Promise<void> };
@@ -22,6 +24,10 @@ export async function trackOutreachOpen(input: {
   request: Request;
   slug: string;
   variant: OutreachVariant;
+  project?: string;
+  channel?: string | null;
+  destination: string;
+  visitId?: string | null;
 }): Promise<void> {
   try {
     await ensureSchema();
@@ -34,34 +40,67 @@ export async function trackOutreachOpen(input: {
     const geo = readGeo(headers);
     const device = deviceType(userAgent);
     const inserted = await sql<{ id: string | number }>(
-      `insert into outreach_opens (slug, variant, visitor_hash, city, country, device)
-       values ($1, $2, $3, $4, $5, $6)
+      `insert into outreach_opens (slug, variant, visitor_hash, city, country, device, channel, destination)
+       values ($1, $2, $3, $4, $5, $6, $7, $8)
        returning id`,
-      [input.slug, input.variant, hash, geo.city || null, geo.country || null, device],
+      [
+        input.slug,
+        input.variant,
+        hash,
+        geo.city || null,
+        geo.country || null,
+        device,
+        input.channel || null,
+        input.project || input.variant,
+      ],
     );
     const openId = inserted[0]?.id;
     if (openId == null) return;
 
     const opensToday = await countOpensToday(input.slug);
     const newCity = await isNewCity(input.slug, geo.city, openId);
-    if (!(await allowAlert(input.slug))) return;
-
-    await sendTelegram(
-      buildAlertText({
+    const distinctVisitors = await countDistinctVisitors(input.slug);
+    const spread = distinctVisitors >= 2;
+    if (
+      input.visitId &&
+      landsOnPortfolio(input.destination, input.request.url, headers.get("host"))
+    ) {
+      await createVisit({
+        id: input.visitId,
+        openId,
         slug: input.slug,
+        hash,
+        channel: input.channel,
         variant: input.variant,
-        location: formatLocation(geo),
-        device,
-        opensToday,
-        newCity,
-      }),
-    );
+        destination: input.project || input.variant,
+      });
+    }
+
+    await recordNotionOpen(input.slug);
+
+    if (await allowAlert(input.slug)) {
+      await sendTelegram(
+        buildAlertText({
+          slug: input.slug,
+          variant: input.variant,
+          project: input.project,
+          channel: input.channel,
+          location: formatLocation(geo),
+          device,
+          opensToday,
+          newCity,
+          spread,
+          distinctVisitors,
+        }),
+      );
+    }
+
   } catch (error) {
     console.error("outreach: tracking failed", error);
   }
 }
 
-async function ensureSchema(): Promise<void> {
+export async function ensureSchema(): Promise<void> {
   schemaState.outreachSchema ??= applySchema().catch((error: unknown) => {
     schemaState.outreachSchema = undefined;
     throw error;
@@ -103,6 +142,17 @@ async function countOpensToday(slug: string): Promise<number> {
   return Number(rows[0]?.count ?? 0);
 }
 
+async function countDistinctVisitors(slug: string): Promise<number> {
+  const rows = await sql<{ count: string | number }>(
+    `select count(distinct visitor_hash)::int as count
+     from outreach_opens
+     where slug = $1
+       and created_at >= now() - interval '3 days'`,
+    [slug],
+  );
+  return Number(rows[0]?.count ?? 0);
+}
+
 async function isNewCity(slug: string, city: string, openId: string | number): Promise<boolean> {
   if (!city) return false;
   const prior = await sql<{ id: string | number }>(
@@ -117,6 +167,23 @@ async function isNewCity(slug: string, city: string, openId: string | number): P
     [slug, openId],
   );
   return anyPrior.length > 0;
+}
+
+async function createVisit(input: {
+  id: string;
+  openId: string | number;
+  slug: string;
+  hash: string;
+  channel?: string | null;
+  variant: string;
+  destination: string;
+}): Promise<void> {
+  await sql(
+    `insert into outreach_visits (id, open_id, slug, visitor_hash, channel, variant, destination)
+     values ($1, $2, $3, $4, $5, $6, $7)
+     on conflict (id) do nothing`,
+    [input.id, input.openId, input.slug, input.hash, input.channel || null, input.variant, input.destination],
+  );
 }
 
 async function allowAlert(slug: string): Promise<boolean> {
@@ -139,7 +206,7 @@ async function bumpBucket(bucket: string): Promise<number> {
   return Number(rows[0]?.hits ?? 0);
 }
 
-async function sendTelegram(text: string): Promise<void> {
+export async function sendTelegram(text: string): Promise<void> {
   const token = telegramBotToken();
   if (!token) {
     console.error("outreach: missing TELEGRAM_BOT_TOKEN");
